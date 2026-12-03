@@ -1,3 +1,4 @@
+import {searchTracks} from '../lib/owner-track-search.js';
 import {readReplyDrafts,saveReplyDraft} from '../lib/instagram-reply-drafts.js';
 import {instagramCallbackDiagnostic} from '../integrations/instagram-unified.js';
 import {OwnerMediaError,readOwnerRequests,addOwnerRequest,validAssetId,bridgeConfigured,bridgeAuthorized,updateOwnerRequest,archivedMedia} from '../lib/owner-media-requests.js';
@@ -111,6 +112,16 @@ export default async function handler(req,res){
  if(route==='/api/instagram/reply-drafts'){
   if(req.method!=='GET')return json(res,405,{error:'アプリでは閲覧とコピーのみできます。'});
   return json(res,200,await readReplyDrafts(store));
+ }
+ if(route==='/api/owner-media/tracks'){
+  if(req.method!=='POST')return json(res,405,{error:'この操作には対応していません。'});
+  if(req.headers.origin!==(runtime().APP_ORIGIN||`http://${req.headers.host}`))return json(res,403,{error:'許可されていないアクセスです。'});
+  if(req._sickstyleRaw.length>1024)return json(res,413,{error:'検索語が長すぎます。'});
+  let input;try{input=await body(req);}catch{return json(res,400,{error:'検索語を確認してください。'});}
+  try{
+   const tracks=await searchTracks(input?.q);
+   return tracks?json(res,200,{tracks}):json(res,400,{error:'曲名・アーティスト名を2〜100文字で入力してください。'});
+  }catch{return json(res,502,{error:'曲候補を取得できませんでした。手入力は引き続き使えます。'});}
  }
  if(route==='/api/owner-media/requests'||route==='/api/owner-media/requests/send'){
   if(req.method==='GET'&&route==='/api/owner-media/requests')return json(res,200,{...await readOwnerRequests(store),bridge:bridgeConfigured(runtime().OWNER_DOT_BRIDGE_TOKEN)});

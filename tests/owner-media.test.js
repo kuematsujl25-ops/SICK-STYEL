@@ -4,12 +4,19 @@ import {randomUUID} from 'node:crypto';
 import {ownerMediaStorage} from '../lib/owner-media-storage.js';
 import {hash} from '../lib/security.js';
 import {addOwnerRequest,readOwnerRequests} from '../lib/owner-media-requests.js';
-import {ownerRequestText} from '../public/owner-media.js';
+import {searchTracks} from '../lib/owner-track-search.js';
+import {ownerRequestText,renderOwnerMedia} from '../public/owner-media.js';
 const token='a'.repeat(64),origin='https://example.com',base=origin+'/api/owner-media/files';
 function mockStore(){
- let row;
+ let row;const captions=new Map();
  return {doc:async()=>row,async query(sql,args){
   if(sql.includes('ss_sessions'))return args[0]===hash(token)?[{expires:Infinity}]:[];
+  if(sql.startsWith('SELECT name,body FROM ss_documents WHERE name IN'))return args.filter(k=>captions.has(k)).map(name=>({name,body:captions.get(name)}));
+  if(args[0]?.startsWith?.('owner-media-caption:')){
+   if(sql.startsWith('INSERT'))captions.set(args[0],args[1]);
+   if(sql.startsWith('DELETE'))captions.delete(args[0]);
+   return [{name:args[0]}];
+  }
   if(sql.startsWith('INSERT')&&!row){row={body:args[1],revision:0};return [row];}
   if(sql.startsWith('UPDATE')&&row?.revision===args[2]){row={body:args[0],revision:row.revision+1};return [row];}
   return [];
@@ -69,4 +76,43 @@ test('optional publication music is saved with the request and copied without au
  assert.match(ownerRequestText(saved),/Instagram内で追加：曲 \/ アーティスト/);
  assert.equal(saved.state,'draft');
  await assert.rejects(addOwnerRequest(store,{...r,music:{mode:'silent',track:''}},now),{status:409});
+});
+
+test('video caption is private, persistent, editable, clearable, and does not mutate video bytes',async()=>{
+ const store=mockStore(),bucket=mockBucket(),bridgeToken='b'.repeat(64);
+ const run=(path,opts)=>ownerMediaStorage(request(path,opts),{store,bucket,origin,bridgeToken});
+ const video=new Uint8Array([0,0,0,16,102,116,121,112,109,112,52,50,0,0,0,0]);
+ const create=async(type,name,body)=>(await(await run('',{method:'POST',headers:{...owner,'Content-Type':type,'X-Sickstyle-Media-Name':name},body})).json()).id;
+ const id=await create('video/mp4','fixture.mp4',video),image=await create('image/jpeg','fixture.jpg',new Uint8Array([255,216,255]));
+ const opts=(caption,headers=owner)=>({method:'PATCH',headers:{...headers,'Content-Type':'application/json','X-Sickstyle-Media-Action':'caption'},body:JSON.stringify({caption})});
+ const raw='記録。\n\n<script>確認</script>';
+ assert.equal((await run('/'+id,opts(raw,{}))).status,401);
+ assert.equal((await run('/'+id,opts(raw,{...owner,Origin:'https://other.example.com'}))).status,403);
+ assert.equal((await run('/'+image,opts(raw))).status,400);
+ assert.equal((await run('/'+id,opts('x'.repeat(2201)))).status,400);
+ assert.equal((await run('/'+id,opts('x\u0000'))).status,400);
+ assert.equal((await ownerMediaStorage(new Request(origin+'/api/owner-media/dot/files/'+id,opts(raw,{Authorization:'Bearer '+bridgeToken})),{store,bucket,origin,bridgeToken})).status,405);
+ assert.deepEqual(await(await run('/'+id,opts(raw))).json(),{id,caption:raw});
+ const list=async()=> (await(await run('',{headers:owner})).json()).files;
+ assert.equal((await list()).find(f=>f.id===id).caption,raw);
+ assert.deepEqual(new Uint8Array(await(await run('/'+id,{headers:owner})).arrayBuffer()),video);
+ assert.equal((await run('/'+id,opts(''))).status,200);
+ assert.equal((await list()).find(f=>f.id===id).caption,undefined);
+});
+test('partial track terms use JP metadata only, deduplicate and permit manual entry',async()=>{
+ let sent;
+ const response=async(url,opts)=>{sent=url;assert.equal(opts.redirect,'error');return Response.json({results:[
+  {kind:'song',trackName:'Fixture Song',artistName:'Fixture Artist',previewUrl:'https://example.com/preview.wav'},
+  {kind:'song',trackName:'Fixture Song',artistName:'Fixture Artist'},
+  {kind:'album',trackName:'Album',artistName:'Fixture Artist'},
+  {kind:'song',trackName:'Missing Artist'},
+ ]});};
+ assert.equal(await searchTracks('x',response),null);
+ assert.equal(sent,undefined);
+ assert.deepEqual(await searchTracks('  Ｆｉｘ  ',response),[{title:'Fixture Song',artist:'Fixture Artist'}]);
+ assert.equal(sent.origin,'https://itunes.apple.com');
+ assert.equal(sent.searchParams.get('term'),'Fix');
+ assert.equal(sent.searchParams.get('country'),'JP');
+ await assert.rejects(()=>searchTracks('Fixture',async()=>new Response('',{status:429})),/unavailable/);
+ const panel=renderOwnerMedia();assert.match(panel,/曲候補を検索/);assert.match(panel,/Instagramで使えるか/);assert.match(panel,/形式/);
 });
