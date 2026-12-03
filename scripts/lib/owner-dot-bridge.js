@@ -1,3 +1,4 @@
+import {captionHeader,encodeMediaCaption,normalizeMediaCaption} from '../../lib/owner-media-caption.js';
 import {normalizeReplyDraft} from '../../lib/instagram-reply-drafts.js';
 import {randomBytes} from 'node:crypto';
 import {constants} from 'node:fs';
@@ -58,6 +59,11 @@ export async function bridgeRequest(action,input,token,request=fetch){
   if(!type||!name.trim()||name.length>120||/[\\/\x00-\x1f\x7f]/.test(name)||!(input.bytes instanceof Uint8Array)||!input.bytes.length||input.bytes.length>max)throw Error('JPG、PNG、WebP、MP4（25 MBまで）を指定してください。');
   path='files';method='POST';body=input.bytes;
   headers['Content-Type']=type;headers['X-Sickstyle-Media-Name']=encodeURIComponent(name);
+  if(input.caption!==undefined){
+   const caption=normalizeMediaCaption(input.caption);
+   if(!caption||type!=='video/mp4')throw Error('MP4の投稿文は2200文字以内で指定してください。');
+   headers[captionHeader]=encodeMediaCaption(caption);
+  }
  }else if(action!=='queue')throw Error('未対応のDot操作です。');
  let res;
  try{res=await request(new URL(path,root),{method,headers,body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(45000)});}
@@ -79,6 +85,9 @@ export async function bridgeRequest(action,input,token,request=fetch){
  if(action==='instagram-reply-drafts'&&(data?.id!==input.id||typeof data.created!=='boolean'))throw Error('返信案の登録応答が不正です。');
  if(action==='queue'&&(!Array.isArray(data?.requests)||data.requests.length>10||data.requests.some(r=>!validMediaId(r?.id)||!['queued','received'].includes(r.state)||!['制作','修正','投稿予約'].includes(r.type)||typeof r.note!=='string'||r.note.length>900||(r.assetId!==null&&!validAssetId(r.assetId)))))throw Error('依頼一覧の応答が不正です。');
  if(action==='upload'&&!validAssetId(data?.id))throw Error('素材登録の応答が不正です。');
+ // Old production may save the video but ignore the private caption header. Return
+ // the ID with a false marker so callers can reconcile without duplicate uploads.
+ if(action==='upload'&&input.caption!==undefined)return {...data,captionSaved:data?.caption===normalizeMediaCaption(input.caption)};
  if((action==='receive'||action==='complete')&&(data?.id!==input.id||data.state!==(action==='receive'?'received':'complete')))throw Error('依頼状況の応答が不正です。');
  return data;
 }

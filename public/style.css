@@ -314,3 +314,8 @@ main:not(.auth) details>summary,dialog details>summary{min-height:44px;cursor:po
 .ig-reply-draft{border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);padding:1rem 0}
 .ig-reply-draft h3{margin:0}
 .ig-reply-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+.owner-media-filters label{display:grid;gap:4px}
+.owner-media-track input,.owner-media-caption textarea{width:100%;max-width:100%;display:block;margin:4px 0}
+.owner-media-track .actions{flex-wrap:wrap}
+.owner-media-caption{min-width:0}
+.owner-media-caption summary{cursor:pointer}

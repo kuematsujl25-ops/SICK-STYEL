@@ -51,3 +51,16 @@ test('Dot receiver rejects truncated downloads and does not read a symlink as an
  assert.equal((await loadExplicitAsset(good)).bytes.length,3);
  await assert.rejects(bridgeRequest('download',{id:asset},key,async()=>new Response(new Uint8Array(2),{headers:{'Content-Type':'image/png','Content-Length':'3'}})),/サイズ/);
 });
+
+test('bridge transfers the optional caption privately and reports legacy ingestion without a duplicate',async()=>{
+ const caption='試合結果。\n二行目。',payload={name:'fixture.mp4',caption,bytes:new Uint8Array([1,2,3])};
+ const r=await bridgeRequest('upload',payload,key,async(url,opts)=>{
+  assert.equal(opts.headers.Authorization,'Bearer '+key);
+  assert.equal(Buffer.from(opts.headers['X-Sickstyle-Media-Caption'],'base64').toString(),caption);
+  return Response.json({id:asset,caption},{status:201});
+ });
+ assert.equal(r.captionSaved,true);
+ const legacy=await bridgeRequest('upload',payload,key,async()=>Response.json({id:asset},{status:201}));
+ assert.deepEqual(legacy,{id:asset,captionSaved:false});
+ await assert.rejects(bridgeRequest('upload',{...payload,name:'fixture.jpg'},key,async()=>{throw Error('should not send');}),/MP4/);
+});
