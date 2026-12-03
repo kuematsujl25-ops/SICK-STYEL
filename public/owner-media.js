@@ -43,6 +43,7 @@ export function bindOwnerMedia({panel,api,esc}){
  const archived=find('.owner-media-archived'),archivedGallery=archived.querySelector('.owner-media-gallery'),archivedMore=archived.querySelector('button');
  const asset=form.elements.assetId,date=form.elements.scheduledJst,musicMode=form.elements.musicMode,musicTrack=form.elements.musicTrack,submit=form.querySelector('button[type=submit]'),history=find('.owner-media-history');
  let files=[],requests=[],cursor=null,requestId=crypto.randomUUID(),available=false,bridge=false,archivedFiles=[],archivedCursor=null,trackAbort=null,trackSeq=0;
+ const captionDrafts=new Map(),captionSaving=new Set();
  const setStatus=(v)=>{statusEl.textContent=v;};
  const fmt=d=>dateFmt.format(new Date(d));
  function thumb(f){return f.type==='video/mp4'?'<video controls playsinline preload="none" src="'+ROOT+'/'+esc(f.id)+'" aria-label="'+esc(f.name)+'"></video>':'<img loading="lazy" alt="'+esc(f.name)+'" src="'+ROOT+'/'+esc(f.id)+'">';}
@@ -52,19 +53,42 @@ export function bindOwnerMedia({panel,api,esc}){
   if(files.some(f=>f.id===selected))asset.value=selected;
   const q=filter.value.trim().normalize('NFKC').toLowerCase(),kind=format.value;
   const visible=files.filter(f=>(!kind||f.type.startsWith(kind))&&f.name.normalize('NFKC').toLowerCase().includes(q));
-  const captionMarkup=f=>f.type!=='video/mp4'?'':`<details class="owner-media-caption"><summary>${f.caption?'投稿文を見る・コピー':'投稿文を追加'}</summary><label>投稿文<textarea rows="6" maxlength="2200" placeholder="動画と一緒に使う投稿文">${esc(f.caption||'')}</textarea></label><div class="actions"><button type="button" data-owner-caption-save="${esc(f.id)}">保存</button><button type="button" data-owner-caption-copy="${esc(f.id)}" ${f.caption?'':'disabled'}>コピー</button></div></details>`;
+  const captionMarkup=f=>f.type!=='video/mp4'?'':`<details class="owner-media-caption" ${captionDrafts.has(f.id)?'open':''}><summary>${f.caption?'投稿文を見る・コピー':'投稿文を追加'}</summary><label>投稿文<textarea rows="6" maxlength="2200" placeholder="動画と一緒に使う投稿文">${esc(f.caption||'')}</textarea></label><div class="actions"><button type="button" data-owner-caption-save="${esc(f.id)}">保存</button><button type="button" data-owner-caption-copy="${esc(f.id)}" ${f.caption?'':'disabled'}>コピー</button></div></details>`;
   gallery.innerHTML=visible.length?visible.map(f=>`<article class="owner-media-card"><div class="owner-media-frame">${thumb(f)}</div><b>${esc(f.name)}</b><small>${fmt(f.createdAt)} ・ ${(f.bytes/(1024*1024)).toFixed(1)} MB</small>${captionMarkup(f)}<button type="button" data-owner-use="${esc(f.id)}">修正を依頼</button><button type="button" data-owner-use="${esc(f.id)}" data-owner-schedule>投稿予約を依頼</button><button type="button" class="secondary" data-owner-archive="${esc(f.id)}">投稿しない・一覧から削除</button></article>`).join(''):(available?`<p class="note">${q||kind?(cursor?'読み込み済みの素材に該当なし。「さらに表示」で続きも検索できます。':'該当する素材がありません。'):'登録済みの素材はこのページにありません。'}</p>`:'');
-  for(const b of gallery.querySelectorAll('[data-owner-caption-save]'))b.onclick=async()=>{
-   const host=b.closest('details'),area=host.querySelector('textarea'),copy=host.querySelector('[data-owner-caption-copy]'),id=b.dataset.ownerCaptionSave;
-   b.disabled=true;area.disabled=true;
-   try{
-    const res=await fetch(ROOT+'/'+encodeURIComponent(id),{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Sickstyle-Media-Action':'caption'},body:JSON.stringify({caption:area.value})});
-    const data=await res.json();if(!res.ok||data.id!==id||typeof data.caption!=='string')throw Error(data.error||'投稿文を保存できませんでした。');
-    files=files.map(f=>f.id===id?{...f,caption:data.caption}:f);
-    area.value=data.caption;host.querySelector('summary').textContent=data.caption?'投稿文を見る・コピー':'投稿文を追加';copy.disabled=!data.caption;
-    setStatus('この動画の投稿文を保存しました。Instagramには反映していません。');
-   }catch(e){setStatus(e.message);}finally{b.disabled=false;area.disabled=false;}
-  };
+  for(const b of gallery.querySelectorAll('[data-owner-caption-save]')){
+   const id=b.dataset.ownerCaptionSave,host=b.closest('details'),area=host.querySelector('textarea');
+   area.value=captionDrafts.get(id)??files.find(f=>f.id===id)?.caption??'';
+   b.disabled=area.disabled=captionSaving.has(id);
+   area.oninput=()=>{
+    const saved=files.find(f=>f.id===id)?.caption??'';
+    if(area.value===saved)captionDrafts.delete(id);
+    else captionDrafts.set(id,area.value);
+   };
+   b.onclick=async()=>{
+    if(captionSaving.has(id))return;
+    const value=area.value;
+    captionDrafts.set(id,value);
+    captionSaving.add(id);b.disabled=area.disabled=true;
+    try{
+     const res=await fetch(ROOT+'/'+encodeURIComponent(id),{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Sickstyle-Media-Action':'caption'},body:JSON.stringify({caption:value})});
+     const data=await res.json();if(!res.ok||data.id!==id||typeof data.caption!=='string')throw Error(data.error||'投稿文を保存できませんでした。');
+     files=files.map(f=>f.id===id?{...f,caption:data.caption}:f);
+     captionDrafts.delete(id);
+     const live=gallery.querySelector('[data-owner-caption-save="'+CSS.escape(id)+'"]')?.closest('details');
+     if(live){
+      live.querySelector('textarea').value=data.caption;
+      live.querySelector('summary').textContent=data.caption?'投稿文を見る・コピー':'投稿文を追加';
+      live.querySelector('[data-owner-caption-copy]').disabled=!data.caption;
+     }
+     setStatus('この動画の投稿文を保存しました。Instagramには反映していません。');
+    }catch(e){setStatus(e.message);}
+    finally{
+     captionSaving.delete(id);
+     const live=gallery.querySelector('[data-owner-caption-save="'+CSS.escape(id)+'"]');
+     if(live){live.disabled=false;live.closest('details').querySelector('textarea').disabled=false;}
+    }
+   };
+  }
   for(const b of gallery.querySelectorAll('[data-owner-caption-copy]'))b.onclick=async()=>{
    const area=b.closest('details').querySelector('textarea'),saved=files.find(f=>f.id===b.dataset.ownerCaptionCopy)?.caption;
    if(!saved)return;
