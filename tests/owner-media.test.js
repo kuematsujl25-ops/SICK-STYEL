@@ -101,7 +101,7 @@ test('video caption is private, persistent, editable, clearable, and does not mu
 });
 test('partial track terms use JP metadata only, deduplicate and permit manual entry',async()=>{
  let sent;
- const response=async(url,opts)=>{sent=url;assert.equal(opts.redirect,'error');return Response.json({results:[
+ const response=async(url,opts)=>{sent=url;assert.equal(opts.redirect,'manual');return Response.json({results:[
   {kind:'song',trackName:'Fixture Song',artistName:'Fixture Artist',previewUrl:'https://example.com/preview.wav'},
   {kind:'song',trackName:'Fixture Song',artistName:'Fixture Artist'},
   {kind:'album',trackName:'Album',artistName:'Fixture Artist'},
@@ -114,5 +114,6 @@ test('partial track terms use JP metadata only, deduplicate and permit manual en
  assert.equal(sent.searchParams.get('term'),'Fix');
  assert.equal(sent.searchParams.get('country'),'JP');
  await assert.rejects(()=>searchTracks('Fixture',async()=>new Response('',{status:429})),/unavailable/);
+ await assert.rejects(()=>searchTracks('Fixture',async()=>Response.redirect('https://example.com/other')),/unavailable/);
  const panel=renderOwnerMedia();assert.match(panel,/曲候補を検索/);assert.match(panel,/Instagramで使えるか/);assert.match(panel,/形式/);
 });
